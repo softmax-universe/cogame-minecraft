@@ -106,7 +106,7 @@ proc newLlmClient*(config: GameConfig): LlmClient =
   if sidecarEndpoint.len > 0:
     result.transport = ltSidecar
     result.sidecarEndpoint = sidecarEndpoint.strip(chars = {'/'}, leading = false)
-    result.model = getEnv("COWORLD_LLM_MODEL", "anthropic/claude-haiku-4.5")
+    result.model = getEnv("COWORLD_LLM_MODEL", "anthropic/claude-haiku-5.5")
     result.curl = newCurly()
     return
   let
@@ -138,17 +138,26 @@ proc newLlmClient*(config: GameConfig): LlmClient =
     echo "minecraft llm: no credentials - the LLM provider is unavailable; ",
       "every turn is falling back to the scripted layer"
 
+proc usesJsonPrefill*(client: LlmClient): bool =
+  ## Claude 4.6 and later models (Haiku 5.5 included) reject a prefilled final
+  ## assistant turn with a 400 `invalid_request_error`, so the `{` prefill is
+  ## only sent to the 4.5-era models that accept it: every Bedrock candidate
+  ## and any model id naming 4.5. Newer models get the user turn alone and
+  ## `extractJsonObject` finds the object in the reply.
+  client.transport == ltBedrock or "4-5" in client.model or
+    "4.5" in client.model
+
 proc requestFor*(client: LlmClient, system, user: string, slot: int): tuple[url: string,
     headers: HttpHeaders, body: string] =
   ## One Messages-API request, shaped for whichever transport is live, with
-  ## the assistant-turn `{` prefill.
+  ## the assistant-turn `{` prefill on models that accept it.
+  var messages = %*[{"role": "user", "content": user}]
+  if client.usesJsonPrefill():
+    messages.add(%*{"role": "assistant", "content": JsonPrefill})
   var body = %*{
     "max_tokens": client.maxOutputTokens,
     "system": system,
-    "messages": [
-      {"role": "user", "content": user},
-      {"role": "assistant", "content": JsonPrefill}
-    ]
+    "messages": messages
   }
   var headers: HttpHeaders
   if client.transport == ltSidecar and slot >= 0:

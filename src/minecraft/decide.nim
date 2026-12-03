@@ -191,7 +191,8 @@ proc turn*(engine: var DecisionEngine, sim: SimServer, turnIndex: int,
       try:
         let text = engine.client.textOf(responses[position].response,
           responses[position].error, batch[position].url)
-        var plan = parsePlan(extractJsonObject(withPrefill(text)),
+        var plan = parsePlan(extractJsonObject(
+          if engine.client.usesJsonPrefill(): withPrefill(text) else: text),
           sim.config.maxActionsPerTurn, sim.config.levelSize)
         plan.source = dsLlm
         plan.latencyMs = latency
